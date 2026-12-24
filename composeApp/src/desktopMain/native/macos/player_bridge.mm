@@ -164,6 +164,7 @@ static jstring javaStringFromNSString(JNIEnv *env, NSString *value) {
 - (NSString *)subtitleTracksJson;
 - (void)selectAudioTrackId:(int)trackId;
 - (void)setAudioLanguages:(NSString *)languages;
+- (void)setAudioDelayMs:(int)delayMs;
 - (void)selectSubtitleTrackId:(int)trackId;
 - (void)addSubtitleUrl:(NSString *)url;
 - (void)removeExternalSubtitles;
@@ -2583,6 +2584,12 @@ static void nuvioMpvWakeup(void *ctx) {
     mpv_set_property(_mpv, "aid", MPV_FORMAT_INT64, &id);
 }
 
+- (void)setAudioDelayMs:(int)delayMs {
+    if (!_mpv) return;
+    double seconds = (double)delayMs / 1000.0;
+    mpv_set_property(_mpv, "audio-delay", MPV_FORMAT_DOUBLE, &seconds);
+}
+
 - (void)setAudioLanguages:(NSString *)languages {
     if (!_mpv) return;
     mpv_set_property_string(_mpv, "alang", languages.UTF8String);
@@ -3848,6 +3855,20 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_selectAudioTrack(
     MpvWebPlayer *player = (__bridge MpvWebPlayer *)(void *)(intptr_t)handle;
     runOnMainAsync(^{
         [player selectAudioTrackId:(int)trackId];
+    });
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setAudioDelayMs(
+    JNIEnv * /* env */,
+    jobject /* bridge */,
+    jlong handle,
+    jint delayMs
+) {
+    if (handle == 0) return;
+    MpvWebPlayer *player = (__bridge MpvWebPlayer *)(void *)(intptr_t)handle;
+    runOnMainAsync(^{
+        [player setAudioDelayMs:(int)delayMs];
     });
 }
 
