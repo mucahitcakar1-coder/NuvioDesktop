@@ -538,9 +538,9 @@ private fun desktopDubIdentity(
     titleHint: String?,
 ): DesktopDubSourceSearch.Request? {
     val ids = listOfNotNull(metadataId, videoId)
-    val imdbId = ids.firstNotNullOfOrNull { Regex("""tt\\d{7,10}""", RegexOption.IGNORE_CASE).find(it)?.value }
+    val imdbId = ids.firstNotNullOfOrNull { Regex("""tt\d{7,10}""", RegexOption.IGNORE_CASE).find(it)?.value }
     val tmdbId = ids.firstNotNullOfOrNull {
-        Regex("""(?i)tmdb[:/_-](?:(?:movie|tv|series)[:/_-])?(\\d+)""").find(it)?.groupValues?.getOrNull(1)
+        Regex("""(?i)tmdb[:/_-](?:(?:movie|tv|series)[:/_-])?(\d+)""").find(it)?.groupValues?.getOrNull(1)
     }
     val rawName = runCatching {
         java.net.URI(sourceUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() }
@@ -548,17 +548,17 @@ private fun desktopDubIdentity(
     }.getOrNull().orEmpty()
     val name = rawName.substringBeforeLast('.', rawName)
         .replace(Regex("""[._]+"""), " ")
-        .replace(Regex("""\\[[^]]*]"""), " ")
-        .replace(Regex("""\\([^)]*\\)"""), " ")
-        .replace(Regex("""\\s+"""), " ")
+        .replace(Regex("""\[[^]]*]"""), " ")
+        .replace(Regex("""\([^)]*\)"""), " ")
+        .replace(Regex("""\s+"""), " ")
         .trim()
     val genericName = name.lowercase() in setOf("stream", "video", "index", "master", "playlist", "manifest", "media")
     val hintedTitle = titleHint?.trim()?.takeIf { it.length >= 2 }
     val usefulFileName = name.length >= 2 && !genericName
     if (!usefulFileName && hintedTitle == null && imdbId == null && tmdbId == null) return null
 
-    val fileEpisode = Regex("""(?i)S(\\d{1,2})E(\\d{1,2})""").find(name)
-    val year = metadataYear ?: Regex("""(?:19|20)\\d{2}""").find(name)?.value?.toIntOrNull()
+    val fileEpisode = Regex("""(?i)S(\d{1,2})E(\d{1,2})""").find(name)
+    val year = metadataYear ?: Regex("""(?:19|20)\d{2}""").find(name)?.value?.toIntOrNull()
     val resolvedSeason = season ?: fileEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
     val resolvedEpisode = episode ?: fileEpisode?.groupValues?.getOrNull(2)?.toIntOrNull()
     val identityMarker = fileEpisode?.value ?: year?.toString()
