@@ -277,6 +277,7 @@ private fun NativePlayerSurface(
         controller.attach(
             sourceUrl = sourceUrl,
             sourceAudioUrl = effectiveAudioUrl,
+            sourceAudioDelayMs = automaticDub?.delayMs ?: 0,
             sourceHeaders = effectiveHeaders,
             lavfOptions = clearKeys?.let(::clearKeyLavfOptions).orEmpty(),
             playWhenReady = playWhenReady,
