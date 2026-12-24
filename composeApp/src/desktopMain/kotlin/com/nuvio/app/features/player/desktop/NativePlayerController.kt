@@ -191,6 +191,7 @@ internal class NativePlayerController(
             requestedHeaders
         }
         fallbackUserAgentHostToRemember = null
+        pendingAudioDelayMs = sourceAudioDelayMs.coerceIn(-120_000, 120_000)
         attachSource(
             PendingSource(
                 sourceUrl = sourceUrl,
