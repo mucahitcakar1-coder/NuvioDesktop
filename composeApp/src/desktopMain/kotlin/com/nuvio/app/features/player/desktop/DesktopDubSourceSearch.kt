@@ -55,7 +55,7 @@ internal class DesktopDubSourceSearch(
         request.tmdbId?.let { vars["tmdb"] = it; vars["tmdbId"] = it }
         request.title?.let {
             vars["title_raw"] = it
-            vars["title"] = it.replace(Regex("""\\s+\\(\\d{4}\\)$"""), "").trim()
+            vars["title"] = it.replace(Regex("""\s+\(\d{4}\)$"""), "").trim()
             vars["title_tmdb"] = vars["title"]
         }
         request.year?.let { vars["year"] = it.toString() }
@@ -107,7 +107,7 @@ internal class DesktopDubSourceSearch(
             val q = interpolate(query, vars)
             val searchUrl = interpolate(p.searchUrl, vars + mapOf("q" to URLEncoder.encode(q, "UTF-8"), "base" to p.base))
             val (method, url, body) = parseRequest(searchUrl, p.base)
-            val html = request(url, p.headers, method, body)
+            val html = request(url, p.headers, method, body, if (method == "POST") "application/json" else null)
             val candidates = p.picks.flatMap { regex ->
                 regex.findAll(html).mapNotNull { m -> m.groupValues.getOrNull(1)?.takeIf(String::isNotBlank) }
             }.map { resolve(p.base, it) }.filter(::isSafeHttpUrl).distinct().take(p.maxCandidates)
@@ -172,7 +172,7 @@ internal class DesktopDubSourceSearch(
                 "replace" -> {
                     val pattern = s.str("pattern")
                     val replacement = interpolate(s.str("with").ifBlank { s.str("replacement") }, state + vars)
-                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\\([1-9])"""), "$" + "$1")))
+                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\([1-9])"""), "$" + "$1")))
                 }
                 "shift_key" -> {
                     val shift = s["shift"]?.int() ?: return false
@@ -225,17 +225,19 @@ internal class DesktopDubSourceSearch(
             val rest = trimmed.substringAfter(' ').trim()
             val split = rest.indexOf(' ')
             val url = resolve(base, if (split < 0) rest else rest.substring(0, split))
-            return Triple("POST", url, rest.substringAfter(' ', "").takeIf(String::isNotBlank))
+            val rawBody = rest.substringAfter(" ", "").takeIf(String::isNotBlank)
+            val body = rawBody?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+            return Triple("POST", url, body)
         }
         return Triple("GET", resolve(base, trimmed), null)
     }
 
-    private fun request(url: String, headers: Map<String, String>, method: String = "GET", body: String? = null): String {
+    private fun request(url: String, headers: Map<String, String>, method: String = "GET", body: String? = null, contentType: String? = null): String {
         require(isSafeHttpUrl(url)) { "Only HTTP(S) sources are supported" }
         val builder = HttpRequest.newBuilder(URI(url)).timeout(java.time.Duration.ofSeconds(20))
         headers.forEach { (k, v) -> builder.header(k, v) }
         if (method == "POST") {
-            builder.header("Content-Type", "application/json")
+            builder.header("Content-Type", contentType ?: "application/json")
             builder.POST(HttpRequest.BodyPublishers.ofString(body.orEmpty()))
         } else builder.GET()
         return http.send(builder.build(), HttpResponse.BodyHandlers.ofString()).body()
