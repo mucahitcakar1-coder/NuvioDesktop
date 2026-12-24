@@ -95,8 +95,15 @@ internal class DesktopDubSourceSearch(
         Provider(
             id, v.str("label").ifBlank { "Türkçe Dublaj" }, v.str("lang").ifBlank { "tr" }, base,
             v["headers"]?.stringMap().orEmpty(), v["audioHeaders"]?.stringMap().orEmpty(),
-            v["movie"]?.obj()?.get("queries")?.strings().orEmpty(),
-            v["series"]?.obj()?.get("queries")?.strings().orEmpty(),
+            // Nupdip schema stores movie queries at the provider root ("queries")
+            // and series queries as a root-level string array ("series"). Accept the
+            // older nested-object form too, so existing configs remain compatible.
+            v["movie"]?.let { movie ->
+                if (movie is JsonArray) movie.strings() else movie.obj()["queries"]?.strings().orEmpty()
+            }?.takeIf { it.isNotEmpty() } ?: v["queries"]?.strings().orEmpty(),
+            v["series"]?.let { series ->
+                if (series is JsonArray) series.strings() else series.obj()["queries"]?.strings().orEmpty()
+            }.orEmpty(),
             search.str("url"), picks, steps, v.str("result"),
             v["audioDelayMs"]?.int()?.coerceIn(-120_000, 120_000) ?: 0,
             search["maxCandidates"]?.int()?.coerceIn(1, 6) ?: 3,
