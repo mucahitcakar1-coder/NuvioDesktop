@@ -64,7 +64,7 @@ internal class DesktopDubSourceSearch(
         val futures = providers.map { p -> workers.submit<List<Hit>> {
             runCatching { findProvider(p, vars, request.movie) }.getOrDefault(emptyList())
         } }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
         val hits = futures.flatMap { future ->
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0L) emptyList() else runCatching { future.get(remaining, TimeUnit.NANOSECONDS) }.getOrDefault(emptyList())        }
@@ -261,7 +261,7 @@ internal class DesktopDubSourceSearch(
 
     private fun request(url: String, headers: Map<String, String>, method: String = "GET", body: String? = null, contentType: String? = null): String {
         require(isSafeHttpUrl(url)) { "Only HTTP(S) sources are supported" }
-        val builder = HttpRequest.newBuilder(URI(url)).timeout(java.time.Duration.ofSeconds(20))
+        val builder = HttpRequest.newBuilder(URI(url)).timeout(java.time.Duration.ofSeconds(8))
         headers.forEach { (k, v) -> builder.header(k, v) }
         if (method == "POST") {
             builder.header("Content-Type", contentType ?: "application/json")
