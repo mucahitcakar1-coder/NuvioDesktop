@@ -466,6 +466,12 @@ internal fun sanitizePlaybackResponseHeaders(headers: Map<String, String>?): Map
 @Composable
 expect fun PlatformPlayerSurface(
     sourceUrl: String,
+    dubMetadataId: String? = null,
+    dubVideoId: String? = null,
+    dubMediaType: String? = null,
+    dubSeason: Int? = null,
+    dubEpisode: Int? = null,
+    dubYear: Int? = null,
     sourceAudioUrl: String? = null,
     sourceHeaders: Map<String, String> = emptyMap(),
     sourceResponseHeaders: Map<String, String> = emptyMap(),
