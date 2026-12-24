@@ -64,7 +64,10 @@ internal class DesktopDubSourceSearch(
         val futures = providers.map { p -> workers.submit<List<Hit>> {
             runCatching { findProvider(p, vars, request.movie) }.getOrDefault(emptyList())
         } }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)\n        val hits = futures.flatMap { future ->\n            val remaining = deadline - System.nanoTime()\n            if (remaining <= 0L) emptyList() else runCatching { future.get(remaining, TimeUnit.NANOSECONDS) }.getOrDefault(emptyList())\n        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
+        val hits = futures.flatMap { future ->
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0L) emptyList() else runCatching { future.get(remaining, TimeUnit.NANOSECONDS) }.getOrDefault(emptyList())\n        }
             .distinctBy { it.url }.take(2)
         resultCache[key] = System.currentTimeMillis() + 5 * 60_000L to hits
         return hits
