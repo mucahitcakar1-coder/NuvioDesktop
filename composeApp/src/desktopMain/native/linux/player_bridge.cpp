@@ -2357,6 +2357,13 @@ JNIEXPORT void JNICALL NP(selectAudioTrack)(JNIEnv *, jobject, jlong handle, jin
     else mpv_set_property(p->mpv, "aid", MPV_FORMAT_INT64, &id);
 }
 
+JNIEXPORT void JNICALL NP(setAudioDelayMs)(JNIEnv *, jobject, jlong handle, jint delayMs) {
+    Player *p = asPlayer(handle);
+    if (!p) return;
+    double seconds = static_cast<double>(delayMs) / 1000.0;
+    mpv_set_property(p->mpv, "audio-delay", MPV_FORMAT_DOUBLE, &seconds);
+}
+
 JNIEXPORT void JNICALL NP(setAudioLanguages)(JNIEnv *env, jobject, jlong handle, jstring languages) {
     Player *p = asPlayer(handle);
     if (!p) return;
