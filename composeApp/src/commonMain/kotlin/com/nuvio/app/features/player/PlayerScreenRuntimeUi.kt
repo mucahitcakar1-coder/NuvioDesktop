@@ -668,6 +668,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             val controllerSourceUrl = activeSourceUrl.takeIf { sourceAvailable }
             PlatformPlayerSurface(
                 sourceUrl = surfaceSource?.sourceUrl.orEmpty(),
+                dubMetadataId = parentMetaId,
+                dubVideoId = activeVideoId,
+                dubMediaType = parentMetaType,
+                dubSeason = activeSeasonNumber,
+                dubEpisode = activeEpisodeNumber,
+                dubYear = activeStream?.clientResolve?.stream?.raw?.parsed?.year,
                 sourceAvailable = sourceAvailable,
                 sourceAudioUrl = surfaceSource?.sourceAudioUrl,
                 sourceHeaders = surfaceSource?.sourceHeaders.orEmpty(),
