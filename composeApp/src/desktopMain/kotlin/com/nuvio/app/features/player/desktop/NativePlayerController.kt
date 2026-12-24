@@ -449,6 +449,14 @@ internal class NativePlayerController(
                                 "initialPositionMs=${pending.initialPositionMs}"
                         }
                         DesktopPlayerPictureInPicture.onSurfaceCreated(this)
+                         // The EDL appends external dub audio after the original stream.
+                         // Resolve its ID from mpv's track list; do not assume a fixed track ID.
+                         if (!pending.sourceAudioUrl.isNullOrBlank()) {
+                             getAudioTracks().lastOrNull()?.let { dubTrack ->
+                                 selectAudioTrack(dubTrack.index)
+                                 log.i { "selected external dub audio track index=${dubTrack.index} id=${dubTrack.id}" }
+                             }
+                         }
                         applyRememberedVolume()
                         updateControls(controlsState)
                         setResizeMode(rememberedResizeMode)
