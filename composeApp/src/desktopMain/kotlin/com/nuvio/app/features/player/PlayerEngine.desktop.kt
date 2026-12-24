@@ -291,7 +291,7 @@ private fun NativePlayerSurface(
                 if (identity == null) null else runCatching { dubSourceSearch.find(identity) }.getOrNull()?.firstOrNull()
             }
         } else null
-        val effectiveAudioUrl = sourceAudioUrl ?: automaticDub?.url
+        val effectiveAudioUrl = sourceAudioUrl?.takeIf { it.isNotBlank() } ?: automaticDub?.url
         val effectiveHeaders = if (automaticDub != null) playbackHeaders + automaticDub.headers else playbackHeaders
         controller.attach(
             sourceUrl = sourceUrl,
