@@ -67,7 +67,7 @@ internal class DesktopDubSourceSearch(
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(35)
         val hits = futures.flatMap { future ->
             val remaining = deadline - System.nanoTime()
-            if (remaining <= 0L) emptyList() else runCatching { future.get(remaining, TimeUnit.NANOSECONDS) }.getOrDefault(emptyList())\n        }
+            if (remaining <= 0L) emptyList() else runCatching { future.get(remaining, TimeUnit.NANOSECONDS) }.getOrDefault(emptyList())        }
             .distinctBy { it.url }.take(2)
         resultCache[key] = System.currentTimeMillis() + 5 * 60_000L to hits
         return hits
@@ -116,6 +116,11 @@ internal class DesktopDubSourceSearch(
             }.map { resolve(p.base, it) }.filter(::isSafeHttpUrl).distinct().take(p.maxCandidates)
             for (candidate in candidates) {
                 val state = linkedMapOf<String, String>("url" to candidate, "cur" to candidate, "page" to candidate, "html" to html, "base" to p.base)
+                state["playerUrl"] = candidate
+                state["playerOrigin"] = runCatching {
+                    val uri = URI(candidate)
+                    "${uri.scheme}://${uri.host}" + if (uri.port >= 0) ":${uri.port}" else ""
+                }.getOrDefault(p.base)
                 state.putAll(vars)
                 var failed = false
                 for (step in p.steps) {
