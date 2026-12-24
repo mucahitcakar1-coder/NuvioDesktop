@@ -114,13 +114,20 @@ internal class DesktopDubSourceSearch(
         val queries = (if (movie) p.movieQueries else p.seriesQueries).ifEmpty { listOf("{title}") }
         val found = mutableListOf<Hit>()
         for (query in queries) {
+            // Match Android: don't run a query when a required placeholder (for example {imdb}) is absent.
+            val unresolved = Regex("""\{([A-Za-z0-9_]+)}""").findAll(query)
+                .any { vars[it.groupValues[1]].isNullOrBlank() }
+            if (unresolved) continue
             val q = interpolate(query, vars)
             val searchUrl = interpolate(p.searchUrl, vars + mapOf("q" to URLEncoder.encode(q, "UTF-8"), "base" to p.base))
             val (method, url, body) = parseRequest(searchUrl, p.base)
-            val html = request(url, p.headers, method, body, if (method == "POST") "application/json" else null)
+            val searchHeaders = if (p.headers.keys.any { it.equals("Referer", true) }) p.headers
+                else p.headers + ("Referer" to "${p.base}/")
+            val html = request(url, searchHeaders, method, body, if (method == "POST") "application/json" else null)
             val candidates = p.picks.flatMap { regex ->
                 regex.findAll(html).mapNotNull { m -> m.groupValues.getOrNull(1)?.takeIf(String::isNotBlank) }
-            }.map { resolve(p.base, it) }.filter(::isSafeHttpUrl).distinct().take(p.maxCandidates)
+            }.map { it.replace("\\/", "/") }.map { resolve(p.base, it) }
+                .filter(::isSafeHttpUrl).distinct().take(p.maxCandidates)
             for (candidate in candidates) {
                 val state = linkedMapOf<String, String>("url" to candidate, "cur" to candidate, "page" to candidate, "html" to html, "base" to p.base)
                 state["playerUrl"] = candidate
