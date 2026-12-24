@@ -105,7 +105,7 @@ internal class DesktopDubSourceSearch(
         val found = mutableListOf<Hit>()
         for (query in queries) {
             val q = interpolate(query, vars)
-            val searchUrl = interpolate(p.searchUrl, vars + mapOf("q" to q, "base" to p.base))
+            val searchUrl = interpolate(p.searchUrl, vars + mapOf("q" to URLEncoder.encode(q, "UTF-8"), "base" to p.base))
             val (method, url, body) = parseRequest(searchUrl, p.base)
             val html = request(url, p.headers, method, body)
             val candidates = p.picks.flatMap { regex ->
@@ -149,7 +149,7 @@ internal class DesktopDubSourceSearch(
                     save(request(url, p.headers, "POST", payload))
                 }
                 "regex" -> {
-                    val patterns = (s["patterns"]?.strings() ?: listOf(s.str("pattern"))).filter(String::isNotBlank)
+                    val patterns = (s["patterns"]?.strings() ?: listOf(s.str("pattern"))).filter(String::isNotBlank).map { interpolate(it, state + vars) }
                     val group = s["group"]?.int() ?: 1
                     val value = patterns.firstNotNullOfOrNull { pattern ->
                         Regex(pattern, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -171,7 +171,7 @@ internal class DesktopDubSourceSearch(
                 "trim" -> save(input.trim())
                 "replace" -> {
                     val pattern = s.str("pattern")
-                    val replacement = interpolate(s.str("replacement"), state + vars)
+                    val replacement = interpolate(s.str("with").ifBlank { s.str("replacement") }, state + vars)
                     save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\\([1-9])"""), "$" + "$1")))
                 }
                 "shift_key" -> {
@@ -247,7 +247,7 @@ internal class DesktopDubSourceSearch(
     }.getOrDefault(false)
     private fun interpolate(value: String, vars: Map<String, String>): String =
         Regex("""\{([A-Za-z0-9_]+)}""").replace(value) { m ->
-            URLEncoder.encode(vars[m.groupValues[1]].orEmpty(), StandardCharsets.UTF_8)
+            vars[m.groupValues[1]].orEmpty()
         }
 
     private fun JsonElement?.obj(): JsonObject = this as? JsonObject ?: buildJsonObject { }
