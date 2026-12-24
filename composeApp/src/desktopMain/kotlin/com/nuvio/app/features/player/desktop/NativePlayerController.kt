@@ -127,6 +127,7 @@ internal class NativePlayerController(
     @Volatile
     private var currentVolumeLevel = rememberedVolumeLevel.coerceDesktopPlayerVolumeLevel()
     private var pendingSubtitleDelayMs: Int? = null
+    private var pendingAudioDelayMs: Int? = null
     private var pendingSubtitleStyle: SubtitleStyleState? = null
     private var pendingUseLibass: Boolean = false
     private var lastSentControlsStructureKey: NativeControlsStructureKey? = null
@@ -179,6 +180,7 @@ internal class NativePlayerController(
         nvidiaRtxHdrEnabled: Boolean = false,
         disableAudio: Boolean = false,
         sourceAudioUrl: String? = null,
+        sourceAudioDelayMs: Int = 0,
         onError: (String?) -> Unit,
     ) {
         val requestedHeaders = DesktopPlaybackUserAgent.withDefaultUserAgent(sourceHeaders)
@@ -193,6 +195,7 @@ internal class NativePlayerController(
             PendingSource(
                 sourceUrl = sourceUrl,
                 sourceAudioUrl = sourceAudioUrl,
+                sourceAudioDelayMs = sourceAudioDelayMs.coerceIn(-120_000, 120_000),
                 headerLines = sentHeaders.toHeaderLines(),
                 lavfOptions = lavfOptions,
                 requestedHeaders = requestedHeaders,
@@ -1290,6 +1293,12 @@ internal class NativePlayerController(
         applyPendingSubtitleSettings()
     }
 
+    fun setAudioDelayMs(delayMs: Int) {
+        val clamped = delayMs.coerceIn(-120_000, 120_000)
+        pendingAudioDelayMs = clamped
+        handle.takeIf { it != 0L }?.let { current -> NativePlayerBridge.setAudioDelayMs(current, clamped) }
+    }
+
     override fun setSubtitleVisible(visible: Boolean) {
         handle.takeIf { it != 0L }?.let { NativePlayerBridge.setSubtitleVisible(it, visible) }
     }
@@ -1316,6 +1325,7 @@ internal class NativePlayerController(
 
     private fun applyPendingSubtitleSettings() {
         val current = handle.takeIf { it != 0L } ?: return
+        pendingAudioDelayMs?.let { NativePlayerBridge.setAudioDelayMs(current, it) }
         pendingSubtitleDelayMs?.let { delayMs ->
             NativePlayerBridge.setSubtitleDelayMs(current, delayMs)
         }
@@ -1462,6 +1472,7 @@ private fun Int.toHexByte(): String {
 private data class PendingSource(
     val sourceUrl: String,
     val sourceAudioUrl: String?,
+    val sourceAudioDelayMs: Int = 0,
     val headerLines: List<String>,
     val requestedHeaders: Map<String, String>,
     val fallbackFromHostCache: Boolean,
