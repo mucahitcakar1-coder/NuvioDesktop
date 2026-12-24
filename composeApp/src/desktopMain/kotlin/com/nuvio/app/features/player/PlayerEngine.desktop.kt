@@ -484,13 +484,13 @@ private fun desktopDubIdentity(sourceUrl: String): DesktopDubSourceSearch.Reques
     }.getOrNull() ?: return null
     val name = rawName.substringBeforeLast('.', rawName)
         .replace(Regex("""[._]+"""), " ")
-        .replace(Regex("""\\[[^]]*]"""), " ")
-        .replace(Regex("""\\([^)]*\\)"""), " ")
-        .replace(Regex("""\\s+"""), " ")
+        .replace(Regex("""\[[^]]*]"""), " ")
+        .replace(Regex("""\([^)]*\)"""), " ")
+        .replace(Regex("""\s+"""), " ")
         .trim()
     if (name.length < 2) return null
-    val episode = Regex("""(?i)S(\\d{1,2})E(\\d{1,2})""").find(name)
-    val year = Regex("""(?:19|20)\\d{2}""").find(name)?.value?.toIntOrNull()
+    val episode = Regex("""(?i)S(\d{1,2})E(\d{1,2})""").find(name)
+    val year = Regex("""(?:19|20)\d{2}""").find(name)?.value?.toIntOrNull()
     val title = name.substringBefore(episode?.value ?: year?.toString() ?: "\\u0000")
         .trim(' ', '-', '_', '.')
         .ifBlank { name }
