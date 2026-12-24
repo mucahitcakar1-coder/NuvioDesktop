@@ -172,7 +172,7 @@ internal class DesktopDubSourceSearch(
                 "replace" -> {
                     val pattern = s.str("pattern")
                     val replacement = interpolate(s.str("replacement"), state + vars)
-                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement))
+                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\\([1-9])"""), "$" + "$1")))
                 }
                 "shift_key" -> {
                     val shift = s["shift"]?.int() ?: return false
@@ -180,9 +180,25 @@ internal class DesktopDubSourceSearch(
                 }
                 "require" -> if (input.isBlank()) return false else save(input)
                 "check" -> {
-                    val expected = vars["imdb"]
-                    val required = s["required"]?.bool() ?: false
-                    if (required && expected != null && !input.contains(expected, true)) return false
+                    val pattern = s.str("pattern")
+                    val options = if (s["ignoreCase"]?.bool() == false) emptySet() else setOf(RegexOption.IGNORE_CASE)
+                    val match = pattern.takeIf(String::isNotBlank)?.let { Regex(it, options).find(input) }
+                    val expectKey = s.str("expect")
+                    val expected = state[expectKey] ?: vars[expectKey]
+                    if (expectKey == "imdb" && vars["imdb"] == null) {
+                        // IMDb validation is optional when metadata does not contain an IMDb ID.
+                    } else if (match != null && expectKey == "imdb") {
+                        if (match.groupValues.getOrNull(1) != vars["imdb"]) return false
+                        state["imdbVerified"] = "true"
+                    } else if (match != null && expectKey == "year" && vars["year"] != null) {
+                        val actualYear = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return false
+                        val expectedYear = vars["year"]!!.toInt()
+                        val tolerance = s["tolerance"]?.int() ?: 0
+                        if (kotlin.math.abs(actualYear - expectedYear) > tolerance) return false
+                    } else if (match != null && expected != null) {
+                        val actual = match.groupValues.getOrNull(1).orEmpty()
+                        if (!actual.contains(expected, ignoreCase = s["ignoreCase"]?.bool() != false)) return false
+                    } else if (s["required"]?.bool() == true && match == null) return false
                 }
                 "hls_audio" -> {
                     val playlistUrl = resolve(p.base, input)
