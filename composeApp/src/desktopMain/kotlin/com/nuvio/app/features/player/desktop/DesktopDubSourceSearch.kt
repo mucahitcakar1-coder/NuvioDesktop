@@ -119,7 +119,7 @@ internal class DesktopDubSourceSearch(
                     if (!runStep(step, state, p, vars)) { failed = true; break }
                 }
                 if (failed) continue
-                val result = interpolate(p.result.ifBlank { state["url"].orEmpty() }, state)
+                val result = state[p.result]?.takeIf(String::isNotBlank) ?: interpolate(p.result.ifBlank { state["url"].orEmpty() }, state)
                 if (!isSafeHttpUrl(result)) continue
                 val audioHeaders = p.audioHeaders.mapValues { (_, value) -> interpolate(value, state + ("base" to p.base)) }
                 found += Hit(result, p.label, p.language, p.id, audioHeaders, p.delayMs)
@@ -242,7 +242,7 @@ internal class DesktopDubSourceSearch(
     private fun JsonObject.str(key: String): String = this[key]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
     private fun JsonElement.str(key: String): String = obj().str(key)
     private fun JsonElement.strings(): List<String> = (this as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-    private fun JsonElement.stringMap(): Map<String, String> = (this as? JsonObject)?.mapNotNull { (k,v) ->
+    private fun JsonElement?.stringMap(): Map<String, String> = (this as? JsonObject)?.mapNotNull { (k,v) ->
         (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
     }?.toMap().orEmpty()
     private fun interpolateUrlTemplate(value: String): String = value
