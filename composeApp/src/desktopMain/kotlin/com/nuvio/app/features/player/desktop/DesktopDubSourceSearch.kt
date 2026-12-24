@@ -220,9 +220,12 @@ internal class DesktopDubSourceSearch(
                     if (!isSafeHttpUrl(playlistUrl)) return false
                     val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()
                     val playlist = get(playlistUrl, headers)
-                    val audio = Regex("""(?m)^#EXT-X-MEDIA:.*?TYPE=AUDIO.*?URI="([^"]+)".*$""")
-                        .findAll(playlist).map { resolve(playlistUrl, it.groupValues[1]) }.firstOrNull()
-                        ?: playlistUrl
+                    val audioRenditions = Regex("""(?m)^#EXT-X-MEDIA:.*?TYPE=AUDIO.*?URI="([^"]+)".*$""").findAll(playlist).toList()
+                    val requestedLang = s.str("lang").ifBlank { "tr" }
+                    val chosen = audioRenditions.firstOrNull {
+                        Regex("""(?i)(?:LANGUAGE|NAME)="?${Regex.escape(requestedLang)}"?""").containsMatchIn(it.value)
+                    } ?: audioRenditions.firstOrNull()
+                    val audio = chosen?.let { resolve(playlistUrl, it.groupValues[1]) } ?: playlistUrl
                     save(audio)
                 }
                 // These recipes execute obfuscated player code or proprietary payload transforms.
