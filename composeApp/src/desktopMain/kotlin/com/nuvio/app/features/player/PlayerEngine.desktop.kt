@@ -287,7 +287,7 @@ private fun NativePlayerSurface(
         // Keep the search off the UI thread and preserve any explicitly supplied audio source.
         val automaticDub = if (sourceAudioUrl.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
-                val identity = desktopDubIdentity(sourceUrl, dubMetadataId, dubVideoId, dubMediaType, dubSeason, dubEpisode, dubYear)
+                val identity = desktopDubIdentity(sourceUrl, dubMetadataId, dubVideoId, dubMediaType, dubSeason, dubEpisode, dubYear, playerControlsState.title)
                 if (identity == null) null else runCatching { dubSourceSearch.find(identity) }.getOrNull()?.firstOrNull()
             }
         } else null
@@ -527,29 +527,46 @@ private class DesktopStubPlayerController : PlayerEngineController {
 
 
 /** Best-effort title extraction for filename-based desktop dub discovery. */
-private fun desktopDubIdentity(sourceUrl: String, metadataId: String?, videoId: String?, mediaType: String?, season: Int?, episode: Int?, metadataYear: Int?): DesktopDubSourceSearch.Request? {
+private fun desktopDubIdentity(
+    sourceUrl: String,
+    metadataId: String?,
+    videoId: String?,
+    mediaType: String?,
+    season: Int?,
+    episode: Int?,
+    metadataYear: Int?,
+    titleHint: String?,
+): DesktopDubSourceSearch.Request? {
+    val ids = listOfNotNull(metadataId, videoId)
+    val imdbId = ids.firstNotNullOfOrNull { Regex("""tt\\d{7,10}""", RegexOption.IGNORE_CASE).find(it)?.value }
+    val tmdbId = ids.firstNotNullOfOrNull {
+        Regex("""(?i)tmdb[:/_-](?:(?:movie|tv|series)[:/_-])?(\\d+)""").find(it)?.groupValues?.getOrNull(1)
+    }
     val rawName = runCatching {
         java.net.URI(sourceUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() }
             ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
-    }.getOrNull() ?: return null
+    }.getOrNull().orEmpty()
     val name = rawName.substringBeforeLast('.', rawName)
         .replace(Regex("""[._]+"""), " ")
-        .replace(Regex("""\[[^]]*]"""), " ")
-        .replace(Regex("""\([^)]*\)"""), " ")
-        .replace(Regex("""\s+"""), " ")
+        .replace(Regex("""\\[[^]]*]"""), " ")
+        .replace(Regex("""\\([^)]*\\)"""), " ")
+        .replace(Regex("""\\s+"""), " ")
         .trim()
-    if (name.length < 2) return null
-    val fileEpisode = Regex("""(?i)S(\d{1,2})E(\d{1,2})""").find(name)
-    val year = metadataYear ?: Regex("""(?:19|20)\d{2}""").find(name)?.value?.toIntOrNull()
+    val genericName = name.lowercase() in setOf("stream", "video", "index", "master", "playlist", "manifest", "media")
+    val hintedTitle = titleHint?.trim()?.takeIf { it.length >= 2 }
+    val usefulFileName = name.length >= 2 && !genericName
+    if (!usefulFileName && hintedTitle == null && imdbId == null && tmdbId == null) return null
+
+    val fileEpisode = Regex("""(?i)S(\\d{1,2})E(\\d{1,2})""").find(name)
+    val year = metadataYear ?: Regex("""(?:19|20)\\d{2}""").find(name)?.value?.toIntOrNull()
     val resolvedSeason = season ?: fileEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
     val resolvedEpisode = episode ?: fileEpisode?.groupValues?.getOrNull(2)?.toIntOrNull()
-    val ids = listOfNotNull(metadataId, videoId)
-    val imdbId = ids.firstNotNullOfOrNull { Regex("""tt\d{7,10}""", RegexOption.IGNORE_CASE).find(it)?.value }
-    val tmdbId = ids.firstNotNullOfOrNull { Regex("""(?i)tmdb[:/_-](\d+)""").find(it)?.groupValues?.getOrNull(1) }
     val identityMarker = fileEpisode?.value ?: year?.toString()
-    val title = (identityMarker?.let { name.substringBefore(it) } ?: name)
+    val fileTitle = (identityMarker?.let { name.substringBefore(it) } ?: name)
         .trim(' ', '-', '_', '.')
-        .ifBlank { name }
+        .takeIf { usefulFileName && it.length >= 2 }
+    val title = fileTitle ?: hintedTitle
+
     return DesktopDubSourceSearch.Request(
         imdbId = imdbId,
         tmdbId = tmdbId,
