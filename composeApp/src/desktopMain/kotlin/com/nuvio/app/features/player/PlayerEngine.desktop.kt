@@ -42,7 +42,6 @@ import com.nuvio.app.features.audiosync.createDesktopAudioSyncFallback
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.DesktopAutoSyncMpvPlatform
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
@@ -491,7 +490,8 @@ private fun desktopDubIdentity(sourceUrl: String): DesktopDubSourceSearch.Reques
     if (name.length < 2) return null
     val episode = Regex("""(?i)S(\d{1,2})E(\d{1,2})""").find(name)
     val year = Regex("""(?:19|20)\d{2}""").find(name)?.value?.toIntOrNull()
-    val title = name.substringBefore(episode?.value ?: year?.toString() ?: "\\u0000")
+    val identityMarker = episode?.value ?: year?.toString()
+    val title = (identityMarker?.let { name.substringBefore(it) } ?: name)
         .trim(' ', '-', '_', '.')
         .ifBlank { name }
     return DesktopDubSourceSearch.Request(
