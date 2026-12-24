@@ -146,8 +146,12 @@ internal class DesktopDubSourceSearch(
                 "http_post" -> {
                     val url = resolve(p.base, interpolate(s.str("url"), state + vars))
                     if (!isSafeHttpUrl(url)) return false
+                    val form = s["form"]?.obj()?.entries?.joinToString("&") { (k, v) ->
+                        URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(interpolate(v.primitiveText(), state + vars), "UTF-8")
+                    }
                     val payload = interpolate(s.str("body").ifBlank { s["data"]?.toString().orEmpty() }, state + vars)
-                    save(request(url, p.headers, "POST", payload))
+                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()
+                    save(request(url, headers, "POST", form ?: payload, if (form != null) "application/x-www-form-urlencoded" else "application/json"))
                 }
                 "regex" -> {
                     val patterns = (s["patterns"]?.strings() ?: listOf(s.str("pattern"))).filter(String::isNotBlank).map { interpolate(it, state + vars) }
@@ -176,8 +180,17 @@ internal class DesktopDubSourceSearch(
                     save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\\([1-9])"""), "$" + "$1")))
                 }
                 "shift_key" -> {
-                    val shift = s["shift"]?.int() ?: return false
-                    save(input.map { (it.code + shift).toChar() }.joinToString(""))
+                    val key = s.str("key").map { it.code }
+                    if (key.isEmpty()) return false
+                    val mod = s["mod"]?.int() ?: 256
+                    val add = s["add"]?.int() ?: 0
+                    val direction = s.str("dir").lowercase()
+                    val transformed = input.mapIndexed { index, ch ->
+                        val delta = key[index % key.size] + add
+                        val shifted = if (direction == "sub" || direction == "subtract" || direction == "-") ch.code - delta else ch.code + delta
+                        Math.floorMod(shifted, mod).toChar()
+                    }.joinToString("")
+                    save(transformed)
                 }
                 "require" -> if (input.isBlank()) return false else save(input)
                 "check" -> {
@@ -186,6 +199,7 @@ internal class DesktopDubSourceSearch(
                     val match = pattern.takeIf(String::isNotBlank)?.let { Regex(it, options).find(input) }
                     val expectKey = s.str("expect")
                     val expected = state[expectKey] ?: vars[expectKey]
+                    val skipIfVerified = s["skipIfImdbVerified"]?.bool() == true && state["imdbVerified"] == "true"
                     if (expectKey == "imdb" && vars["imdb"] == null) {
                         // IMDb validation is optional when metadata does not contain an IMDb ID.
                     } else if (!skipIfVerified && match != null && expectKey == "imdb") {
@@ -199,7 +213,7 @@ internal class DesktopDubSourceSearch(
                     } else if (!skipIfVerified && match != null && expected != null) {
                         val actual = match.groupValues.getOrNull(1).orEmpty()
                         if (!actual.contains(expected, ignoreCase = s["ignoreCase"]?.bool() != false)) return false
-                    } else if (s["required"]?.bool() == true && match == null) return false
+                    } else if (!skipIfVerified && s["required"]?.bool() == true && match == null) return false
                 }
                 "hls_audio" -> {
                     val playlistUrl = resolve(p.base, input)
