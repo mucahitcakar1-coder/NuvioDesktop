@@ -42,7 +42,7 @@ internal class DesktopDubSourceSearch(
     private data class ConfigCache(val expiresAt: Long, val text: String)
     @Volatile private var configCache: ConfigCache? = null
     private val resultCache = ConcurrentHashMap<String, Pair<Long, List<Hit>>>()
-    private val workers = Executors.newFixedThreadPool(6) { task -> Thread(task, "nuvio-dub-search").apply { isDaemon = true } }
+    private val workers = Executors.newFixedThreadPool(13) { task -> Thread(task, "nuvio-dub-search").apply { isDaemon = true } }
 
     fun find(request: Request): List<Hit> {
         val key = listOf(request.imdbId, request.tmdbId, request.title, request.year, request.movie, request.season, request.episode).joinToString("|")
@@ -64,7 +64,7 @@ internal class DesktopDubSourceSearch(
         val futures = providers.map { p -> workers.submit<List<Hit>> {
             runCatching { findProvider(p, vars, request.movie) }.getOrDefault(emptyList())
         } }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         val hits = futures.flatMap { future ->
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0L) emptyList() else runCatching { future.get(remaining, TimeUnit.NANOSECONDS) }.getOrDefault(emptyList())        }
@@ -275,7 +275,7 @@ internal class DesktopDubSourceSearch(
 
     private fun request(url: String, headers: Map<String, String>, method: String = "GET", body: String? = null, contentType: String? = null): String {
         require(isSafeHttpUrl(url)) { "Only HTTP(S) sources are supported" }
-        val builder = HttpRequest.newBuilder(URI(url)).timeout(java.time.Duration.ofSeconds(8))
+        val builder = HttpRequest.newBuilder(URI(url)).timeout(java.time.Duration.ofSeconds(15))
         headers.forEach { (k, v) -> builder.header(k, v) }
         if (method == "POST") {
             builder.header("Content-Type", contentType ?: "application/json")
