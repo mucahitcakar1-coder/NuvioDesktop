@@ -172,7 +172,7 @@ internal class DesktopDubSourceSearch(
                 "replace" -> {
                     val pattern = s.str("pattern")
                     val replacement = interpolate(s.str("with").ifBlank { s.str("replacement") }, state + vars)
-                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\([1-9])"""), "$" + "$1")))
+                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement.replace(Regex("""\\([1-9])"""), "$" + "$1")))
                 }
                 "shift_key" -> {
                     val shift = s["shift"]?.int() ?: return false
