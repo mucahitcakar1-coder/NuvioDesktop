@@ -1294,7 +1294,10 @@ internal class NativePlayerController(
         applyPendingSubtitleSettings()
     }
 
-    fun setAudioDelayMs(delayMs: Int) {
+    override val supportsAudioDelay: Boolean
+        get() = true
+
+    override fun setAudioDelayMs(delayMs: Int) {
         val clamped = delayMs.coerceIn(-120_000, 120_000)
         pendingAudioDelayMs = clamped
         handle.takeIf { it != 0L }?.let { current -> NativePlayerBridge.setAudioDelayMs(current, clamped) }
