@@ -140,7 +140,8 @@ internal class DesktopDubSourceSearch(
                 "http_get" -> {
                     val url = resolve(p.base, interpolate(s.str("url").ifBlank { input }, state + vars))
                     if (!isSafeHttpUrl(url)) return false
-                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()\n                    save(get(url, headers))
+                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()
+                    save(get(url, headers))
                 }
                 "http_post" -> {
                     val url = resolve(p.base, interpolate(s.str("url"), state + vars))
@@ -203,7 +204,8 @@ internal class DesktopDubSourceSearch(
                 "hls_audio" -> {
                     val playlistUrl = resolve(p.base, input)
                     if (!isSafeHttpUrl(playlistUrl)) return false
-                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()\n                    val playlist = get(playlistUrl, headers)
+                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()
+                    val playlist = get(playlistUrl, headers)
                     val audio = Regex("""(?m)^#EXT-X-MEDIA:.*?TYPE=AUDIO.*?URI="([^"]+)".*$""")
                         .findAll(playlist).map { resolve(playlistUrl, it.groupValues[1]) }.firstOrNull()
                         ?: playlistUrl
