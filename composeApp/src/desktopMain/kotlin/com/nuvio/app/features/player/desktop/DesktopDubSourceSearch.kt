@@ -8,14 +8,13 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.util.Base64
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Desktop-side reader for the NuvioDub recipe document.
- *
- * The document is data, not executable code. Only the explicitly implemented operations below
- * are accepted. Unsupported recipes fail closed and do not return a guessed media URL.
+ * Executes the declarative, non-executable subset of the public NuvioDub recipe format.
+ * Unsupported/obfuscated recipes fail closed; this class never evaluates JavaScript or bypasses DRM.
  */
 internal class DesktopDubSourceSearch(
     private val configUrl: String = DEFAULT_CONFIG_URL,
@@ -25,73 +24,230 @@ internal class DesktopDubSourceSearch(
         .build(),
 ) {
     data class Request(
-        val imdbId: String? = null,
-        val title: String? = null,
-        val year: Int? = null,
-        val movie: Boolean = true,
-        val season: Int? = null,
-        val episode: Int? = null,
+        val imdbId: String? = null, val title: String? = null, val year: Int? = null,
+        val movie: Boolean = true, val season: Int? = null, val episode: Int? = null,
+        val tmdbId: String? = null,
     )
-
     data class Hit(
-        val url: String,
-        val label: String,
-        val language: String,
-        val providerId: String,
-        val headers: Map<String, String>,
-        val delayMs: Int,
+        val url: String, val label: String, val language: String, val providerId: String,
+        val headers: Map<String, String>, val delayMs: Int,
     )
-
     private data class Provider(
         val id: String, val label: String, val language: String, val base: String,
         val headers: Map<String, String>, val audioHeaders: Map<String, String>,
-        val movieQueries: List<String>, val seriesQueries: List<String>, val searchUrl: String, val picks: List<Regex>,
-        val steps: List<JsonObject>, val result: String, val delayMs: Int,
-        val maxCandidates: Int,
+        val movieQueries: List<String>, val seriesQueries: List<String>, val searchUrl: String,
+        val picks: List<Regex>, val steps: List<JsonObject>, val result: String,
+        val delayMs: Int, val maxCandidates: Int,
     )
+    private data class ConfigCache(val expiresAt: Long, val text: String)
+    @Volatile private var configCache: ConfigCache? = null
+    private val resultCache = ConcurrentHashMap<String, Pair<Long, List<Hit>>>()
+    private val workers = Executors.newFixedThreadPool(6)
 
     fun find(request: Request): List<Hit> {
-        val root = get(configUrl, emptyMap(), null).let(Json::parseToJsonElement).jsonObject
-        if (root["schemaVersion"]?.jsonPrimitive?.intOrNull?.let { it > 1 } == true) return emptyList()
-        if (root["autoSearch"]?.jsonPrimitive?.booleanOrNull == false) return emptyList()
-        val providers = root["providers"]?.jsonArray.orEmpty().mapNotNull(::provider)
+        val key = listOf(request.imdbId, request.tmdbId, request.title, request.year, request.movie, request.season, request.episode).joinToString("|")
+        resultCache[key]?.takeIf { it.first > System.currentTimeMillis() }?.let { return it.second }
+        val root = Json.parseToJsonElement(loadConfig()).jsonObject
+        if ((root["schemaVersion"]?.int() ?: 1) > 1 || root["autoSearch"]?.bool() == false) return emptyList()
+        val providers = root["providers"]?.arr().orEmpty().mapNotNull(::provider)
         val vars = linkedMapOf<String, String>()
-        request.imdbId?.takeIf(String::isNotBlank)?.let { vars["imdb"] = it }
-        request.title?.takeIf(String::isNotBlank)?.let {
+        request.imdbId?.let { vars["imdb"] = it }
+        request.tmdbId?.let { vars["tmdb"] = it; vars["tmdbId"] = it }
+        request.title?.let {
             vars["title_raw"] = it
-            vars["title"] = it.replace(Regex("""\s+\(\d{4}\)$"""), "").trim()
+            vars["title"] = it.replace(Regex("""\\s+\\(\\d{4}\\)$"""), "").trim()
+            vars["title_tmdb"] = vars["title"]
         }
         request.year?.let { vars["year"] = it.toString() }
         request.season?.let { vars["season"] = it.toString() }
         request.episode?.let { vars["episode"] = it.toString() }
-
-        return providers.mapNotNull { p ->
-            runCatching { findProvider(p, vars, request.movie) }.getOrNull()
-        }.flatten().distinctBy { it.url }.take(2)
+        val futures = providers.map { p -> workers.submit<List<Hit>> {
+            runCatching { findProvider(p, vars, request.movie) }.getOrDefault(emptyList())
+        } }
+        val hits = futures.flatMap { runCatching { it.get(35, TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+            .distinctBy { it.url }.take(2)
+        resultCache[key] = System.currentTimeMillis() + 5 * 60_000L to hits
+        return hits
     }
 
-    private fun provider(o: JsonElement): Provider? {
-        return runCatching {
-            val v = o.jsonObject
-            if (v["enabled"]?.jsonPrimitive?.booleanOrNull == false) return@runCatching null
-            val id = v.str("id").takeIf(String::isNotBlank) ?: return@runCatching null
-            val base = v.str("base").trimEnd('/')
-            if (!base.startsWith("https://")) return@runCatching null
-            val search = v["search"]?.jsonObject ?: return@runCatching null
-            val picks = search["pick"]?.strings().orEmpty().mapNotNull {
-                runCatching { Regex(it, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }.getOrNull()
+    private fun loadConfig(): String {
+        configCache?.takeIf { it.expiresAt > System.currentTimeMillis() }?.let { return it.text }
+        val text = get(configUrl, emptyMap())
+        configCache = ConfigCache(System.currentTimeMillis() + 6 * 60 * 60_000L, text)
+        return text
+    }
+
+    private fun provider(e: JsonElement): Provider? = runCatching {
+        val v = e.obj()
+        if (v["enabled"]?.bool() == false) return@runCatching null
+        val id = v.str("id")
+        val base = v.str("base").trimEnd('/')
+        if (id.isBlank() || !base.startsWith("https://")) return@runCatching null
+        val search = v["search"]?.obj() ?: return@runCatching null
+        val picks = search["pick"]?.strings().orEmpty().mapNotNull { pattern ->
+            runCatching { Regex(pattern, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) }.getOrNull()
+        }
+        val steps = v["steps"]?.arr().orEmpty().mapNotNull { it as? JsonObject }
+        if (picks.isEmpty() || steps.isEmpty() || steps.size > 40) return@runCatching null
+        Provider(
+            id, v.str("label").ifBlank { "Türkçe Dublaj" }, v.str("lang").ifBlank { "tr" }, base,
+            v["headers"]?.stringMap().orEmpty(), v["audioHeaders"]?.stringMap().orEmpty(),
+            v["movie"]?.obj()?.get("queries")?.strings().orEmpty(),
+            v["series"]?.obj()?.get("queries")?.strings().orEmpty(),
+            search.str("url"), picks, steps, v.str("result"),
+            v["audioDelayMs"]?.int()?.coerceIn(-120_000, 120_000) ?: 0,
+            search["maxCandidates"]?.int()?.coerceIn(1, 6) ?: 3,
+        )
+    }.getOrNull()
+
+    private fun findProvider(p: Provider, vars: Map<String, String>, movie: Boolean): List<Hit> {
+        val queries = (if (movie) p.movieQueries else p.seriesQueries).ifEmpty { listOf("{title}") }
+        val found = mutableListOf<Hit>()
+        for (query in queries) {
+            val q = interpolate(query, vars)
+            val searchUrl = interpolate(p.searchUrl, vars + ("q" to q))
+            val (method, url, body) = parseRequest(searchUrl, p.base)
+            val html = request(url, p.headers, method, body)
+            val candidates = p.picks.flatMap { regex ->
+                regex.findAll(html).mapNotNull { m -> m.groupValues.getOrNull(1)?.takeIf(String::isNotBlank) }
+            }.map { resolve(p.base, it) }.filter(::isSafeHttpUrl).distinct().take(p.maxCandidates)
+            for (candidate in candidates) {
+                val state = linkedMapOf<String, String>("url" to candidate, "cur" to candidate, "html" to html)
+                state.putAll(vars)
+                var failed = false
+                for (step in p.steps) {
+                    if (!runStep(step, state, p, vars)) { failed = true; break }
+                }
+                if (failed) continue
+                val result = interpolate(p.result.ifBlank { state["url"].orEmpty() }, state)
+                if (!isSafeHttpUrl(result)) continue
+                val audioHeaders = p.audioHeaders.mapValues { (_, value) -> interpolate(value, state + ("base" to p.base)) }
+                found += Hit(result, p.label, p.language, p.id, audioHeaders, p.delayMs)
             }
-            val steps = v["steps"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
-            if (picks.isEmpty() || steps.isEmpty() || steps.size > 40) return@runCatching null
-            Provider(
-                id, v.str("label").ifBlank { "Türkçe Dublaj" }, v.str("lang").ifBlank { "tr" }, base,
-                v["headers"]?.stringMap().orEmpty(), v["audioHeaders"]?.stringMap().orEmpty(),
-                v["movie"]?.jsonObject?.get("queries")?.strings().orEmpty(),
-                v["series"]?.jsonObject?.get("queries")?.strings().orEmpty(),
-                search.str("url"), picks, steps, v.str("result"),
-                v["audioDelayMs"]?.jsonPrimitive?.intOrNull?.coerceIn(-120_000, 120_000) ?: 0,
-                search["maxCandidates"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 6) ?: 3,
-            )
-        }.getOrNull()
+        }
+        return found
     }
 
+    private fun runStep(s: JsonObject, state: MutableMap<String, String>, p: Provider, vars: Map<String, String>): Boolean {
+        val op = s.str("op").lowercase()
+        val from = s.str("from").ifBlank { "cur" }
+        val input = state[from] ?: state["cur"].orEmpty()
+        val asName = s.str("as").ifBlank { "cur" }
+        fun save(value: String) { state[asName] = value; state["cur"] = value }
+        return runCatching {
+            when (op) {
+                "set" -> save(interpolate(s.str("value").ifBlank { s.str("url") }, state + vars))
+                "http_get" -> {
+                    val url = resolve(p.base, interpolate(s.str("url").ifBlank { input }, state + vars))
+                    if (!isSafeHttpUrl(url)) return false
+                    save(get(url, p.headers))
+                }
+                "http_post" -> {
+                    val url = resolve(p.base, interpolate(s.str("url"), state + vars))
+                    if (!isSafeHttpUrl(url)) return false
+                    val payload = interpolate(s.str("body").ifBlank { s["data"]?.toString().orEmpty() }, state + vars)
+                    save(request(url, p.headers, "POST", payload))
+                }
+                "regex" -> {
+                    val patterns = (s["patterns"]?.strings() ?: listOf(s.str("pattern"))).filter(String::isNotBlank)
+                    val group = s["group"]?.int() ?: 1
+                    val value = patterns.firstNotNullOfOrNull { pattern ->
+                        Regex(pattern, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                            .find(input)?.groupValues?.getOrNull(group)
+                    } ?: return false
+                    save(value)
+                }
+                "json_path" -> {
+                    val root = Json.parseToJsonElement(input)
+                    val path = s.str("path").removePrefix("$.").split(".")
+                    val value = path.fold(root as JsonElement?) { node, key ->
+                        node?.let { if (it is JsonArray) key.toIntOrNull()?.let(it::getOrNull) else it.obj()[key] }
+                    } ?: return false
+                    save(value.primitiveText())
+                }
+                "base64" -> save(String(Base64.getDecoder().decode(input.trim()), StandardCharsets.UTF_8))
+                "rot13" -> save(input.map { c -> when (c) { in 'a'..'z' -> 'a' + (c-'a'+13)%26; in 'A'..'Z' -> 'A'+(c-'A'+13)%26; else -> c } }.joinToString(""))
+                "reverse" -> save(input.reversed())
+                "trim" -> save(input.trim())
+                "replace" -> {
+                    val pattern = s.str("pattern")
+                    val replacement = interpolate(s.str("replacement"), state + vars)
+                    save(if (pattern.isBlank()) input.replace(s.str("from"), replacement) else Regex(pattern).replace(input, replacement))
+                }
+                "shift_key" -> {
+                    val shift = s["shift"]?.int() ?: return false
+                    save(input.map { (it.code + shift).toChar() }.joinToString(""))
+                }
+                "require" -> if (input.isBlank()) return false else save(input)
+                "check" -> {
+                    val expected = vars["imdb"]
+                    val required = s["required"]?.bool() ?: false
+                    if (required && expected != null && !input.contains(expected, true)) return false
+                }
+                "hls_audio" -> {
+                    val playlistUrl = resolve(p.base, input)
+                    if (!isSafeHttpUrl(playlistUrl)) return false
+                    val playlist = get(playlistUrl, p.headers)
+                    val audio = Regex("""(?m)^#EXT-X-MEDIA:.*?TYPE=AUDIO.*?URI="([^"]+)".*$""")
+                        .findAll(playlist).map { resolve(playlistUrl, it.groupValues[1]) }.firstOrNull()
+                        ?: playlistUrl
+                    save(audio)
+                }
+                // These recipes execute obfuscated player code or proprietary payload transforms.
+                // They are deliberately unsupported rather than treated as DRM/access-control bypass.
+                "js_unpack", "rapidrame_decode", "rsc_enc_decrypt", "js_object",
+                "pichive_sign", "xor_b64" -> return false
+                else -> return false
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun parseRequest(raw: String, base: String): Triple<String, String, String?> {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("POST ", true)) {
+            val rest = trimmed.substringAfter(' ').trim()
+            val split = rest.indexOf(' ')
+            val url = resolve(base, if (split < 0) rest else rest.substring(0, split))
+            return Triple("POST", url, rest.substringAfter(' ', "").takeIf(String::isNotBlank))
+        }
+        return Triple("GET", resolve(base, trimmed), null)
+    }
+
+    private fun request(url: String, headers: Map<String, String>, method: String = "GET", body: String? = null): String {
+        require(isSafeHttpUrl(url)) { "Only HTTP(S) sources are supported" }
+        val builder = HttpRequest.newBuilder(URI(url)).timeout(java.time.Duration.ofSeconds(20))
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        if (method == "POST") {
+            builder.header("Content-Type", "application/json")
+            builder.POST(HttpRequest.BodyPublishers.ofString(body.orEmpty()))
+        } else builder.GET()
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString()).body()
+    }
+    private fun get(url: String, headers: Map<String, String>): String = request(url, headers)
+    private fun resolve(base: String, path: String): String = runCatching { URI(base).resolve(path).toString() }.getOrDefault(path)
+    private fun isSafeHttpUrl(value: String): Boolean = runCatching {
+        val u = URI(value); (u.scheme == "https" || u.scheme == "http") && !u.host.isNullOrBlank()
+    }.getOrDefault(false)
+    private fun interpolate(value: String, vars: Map<String, String>): String =
+        Regex("""\{([A-Za-z0-9_]+)}""").replace(value) { m ->
+            URLEncoder.encode(vars[m.groupValues[1]].orEmpty(), StandardCharsets.UTF_8)
+        }
+
+    private fun JsonElement?.obj(): JsonObject = this as? JsonObject ?: buildJsonObject { }
+    private fun JsonElement?.arr(): JsonArray = this as? JsonArray ?: JsonArray(emptyList())
+    private fun JsonElement?.int(): Int? = (this as? JsonPrimitive)?.intOrNull
+    private fun JsonElement?.bool(): Boolean? = (this as? JsonPrimitive)?.booleanOrNull
+    private fun JsonElement.primitiveText(): String = (this as? JsonPrimitive)?.contentOrNull ?: toString()
+    private fun JsonObject.str(key: String): String = this[key]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    private fun JsonElement.str(key: String): String = obj().str(key)
+    private fun JsonElement.strings(): List<String> = (this as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    private fun JsonElement.stringMap(): Map<String, String> = (this as? JsonObject)?.mapNotNull { (k,v) ->
+        (v as? JsonPrimitive)?.contentOrNull?.let { k to it }
+    }?.toMap().orEmpty()
+    private fun interpolateUrlTemplate(value: String): String = value
+
+    companion object {
+        const val DEFAULT_CONFIG_URL = "https://raw.githubusercontent.com/mucahitcakar1-coder/nupdip/main/dublaj_kaynaklari.json"
+    }
+}
