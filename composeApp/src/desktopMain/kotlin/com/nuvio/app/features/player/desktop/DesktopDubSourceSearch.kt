@@ -140,7 +140,7 @@ internal class DesktopDubSourceSearch(
                 "http_get" -> {
                     val url = resolve(p.base, interpolate(s.str("url").ifBlank { input }, state + vars))
                     if (!isSafeHttpUrl(url)) return false
-                    save(get(url, p.headers))
+                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()\n                    save(get(url, headers))
                 }
                 "http_post" -> {
                     val url = resolve(p.base, interpolate(s.str("url"), state + vars))
@@ -187,15 +187,15 @@ internal class DesktopDubSourceSearch(
                     val expected = state[expectKey] ?: vars[expectKey]
                     if (expectKey == "imdb" && vars["imdb"] == null) {
                         // IMDb validation is optional when metadata does not contain an IMDb ID.
-                    } else if (match != null && expectKey == "imdb") {
+                    } else if (!skipIfVerified && match != null && expectKey == "imdb") {
                         if (match.groupValues.getOrNull(1) != vars["imdb"]) return false
                         state["imdbVerified"] = "true"
-                    } else if (match != null && expectKey == "year" && vars["year"] != null) {
+                    } else if (!skipIfVerified && match != null && expectKey == "year" && vars["year"] != null) {
                         val actualYear = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return false
                         val expectedYear = vars["year"]!!.toInt()
                         val tolerance = s["tolerance"]?.int() ?: 0
                         if (kotlin.math.abs(actualYear - expectedYear) > tolerance) return false
-                    } else if (match != null && expected != null) {
+                    } else if (!skipIfVerified && match != null && expected != null) {
                         val actual = match.groupValues.getOrNull(1).orEmpty()
                         if (!actual.contains(expected, ignoreCase = s["ignoreCase"]?.bool() != false)) return false
                     } else if (s["required"]?.bool() == true && match == null) return false
@@ -203,7 +203,7 @@ internal class DesktopDubSourceSearch(
                 "hls_audio" -> {
                     val playlistUrl = resolve(p.base, input)
                     if (!isSafeHttpUrl(playlistUrl)) return false
-                    val playlist = get(playlistUrl, p.headers)
+                    val headers = p.headers + s["headers"].stringMap() + s.str("referer").takeIf(String::isNotBlank)?.let { mapOf("Referer" to interpolate(it, state + vars)) }.orEmpty()\n                    val playlist = get(playlistUrl, headers)
                     val audio = Regex("""(?m)^#EXT-X-MEDIA:.*?TYPE=AUDIO.*?URI="([^"]+)".*$""")
                         .findAll(playlist).map { resolve(playlistUrl, it.groupValues[1]) }.firstOrNull()
                         ?: playlistUrl
