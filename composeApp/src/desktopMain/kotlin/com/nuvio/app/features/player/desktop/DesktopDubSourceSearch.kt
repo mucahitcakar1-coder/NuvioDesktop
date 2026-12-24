@@ -105,14 +105,14 @@ internal class DesktopDubSourceSearch(
         val found = mutableListOf<Hit>()
         for (query in queries) {
             val q = interpolate(query, vars)
-            val searchUrl = interpolate(p.searchUrl, vars + ("q" to q))
+            val searchUrl = interpolate(p.searchUrl, vars + mapOf("q" to q, "base" to p.base))
             val (method, url, body) = parseRequest(searchUrl, p.base)
             val html = request(url, p.headers, method, body)
             val candidates = p.picks.flatMap { regex ->
                 regex.findAll(html).mapNotNull { m -> m.groupValues.getOrNull(1)?.takeIf(String::isNotBlank) }
             }.map { resolve(p.base, it) }.filter(::isSafeHttpUrl).distinct().take(p.maxCandidates)
             for (candidate in candidates) {
-                val state = linkedMapOf<String, String>("url" to candidate, "cur" to candidate, "html" to html)
+                val state = linkedMapOf<String, String>("url" to candidate, "cur" to candidate, "page" to candidate, "html" to html, "base" to p.base)
                 state.putAll(vars)
                 var failed = false
                 for (step in p.steps) {
