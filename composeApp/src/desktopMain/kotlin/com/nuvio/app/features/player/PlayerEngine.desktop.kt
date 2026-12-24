@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.AppPresenceState
 import com.nuvio.app.core.ui.LocalNuvioPlatformDensity
 import com.nuvio.app.core.ui.PresenceSnapshot
+import com.nuvio.app.features.player.desktop.DesktopDubSourceSearch
 import com.nuvio.app.features.player.desktop.DesktopHostOs
 import com.nuvio.app.features.player.desktop.DesktopPlayerPictureInPicture
 import com.nuvio.app.features.player.desktop.NativePlayerController
@@ -41,6 +42,7 @@ import com.nuvio.app.features.audiosync.createDesktopAudioSyncFallback
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.DesktopAutoSyncMpvPlatform
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
@@ -140,6 +142,7 @@ private fun NativePlayerSurface(
     val platformDensity = LocalNuvioPlatformDensity.current
     val host = remember { NativePlayerHost() }
     val controller = remember(host) { NativePlayerController(host) }
+    val dubSourceSearch = remember { DesktopDubSourceSearch() }
     val hostFirstPaintComplete = remember { mutableStateOf(false) }
     val hostFirstFullSizePaintComplete = remember { mutableStateOf(false) }
     val playbackHeaders = remember(sourceHeaders) { sanitizePlaybackHeaders(sourceHeaders) }
@@ -261,10 +264,21 @@ private fun NativePlayerSurface(
             return@LaunchedEffect
         }
         delay(16L)
+        // If the selected stream has no separate audio rendition, search the configured
+        // NuvioDub catalog using the stream filename as a best-effort title/episode identity.
+        // Keep the search off the UI thread and preserve any explicitly supplied audio source.
+        val automaticDub = if (sourceAudioUrl.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                val identity = desktopDubIdentity(sourceUrl)
+                if (identity == null) null else runCatching { dubSourceSearch.find(identity) }.getOrNull()?.firstOrNull()
+            }
+        } else null
+        val effectiveAudioUrl = sourceAudioUrl ?: automaticDub?.url
+        val effectiveHeaders = if (automaticDub != null) playbackHeaders + automaticDub.headers else playbackHeaders
         controller.attach(
             sourceUrl = sourceUrl,
-            sourceAudioUrl = sourceAudioUrl,
-            sourceHeaders = playbackHeaders,
+            sourceAudioUrl = effectiveAudioUrl,
+            sourceHeaders = effectiveHeaders,
             lavfOptions = clearKeys?.let(::clearKeyLavfOptions).orEmpty(),
             playWhenReady = playWhenReady,
             initialPositionMs = initialPositionMs,
@@ -459,4 +473,32 @@ private class DesktopStubPlayerController : PlayerEngineController {
     override fun setSubtitleUri(url: String) = Unit
     override fun clearExternalSubtitle() = Unit
     override fun clearExternalSubtitleAndSelect(trackIndex: Int) = Unit
+}
+
+
+/** Best-effort title extraction for filename-based desktop dub discovery. */
+private fun desktopDubIdentity(sourceUrl: String): DesktopDubSourceSearch.Request? {
+    val rawName = runCatching {
+        java.net.URI(sourceUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() }
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+    }.getOrNull() ?: return null
+    val name = rawName.substringBeforeLast('.', rawName)
+        .replace(Regex("""[._]+"""), " ")
+        .replace(Regex("""\\[[^]]*]"""), " ")
+        .replace(Regex("""\\([^)]*\\)"""), " ")
+        .replace(Regex("""\\s+"""), " ")
+        .trim()
+    if (name.length < 2) return null
+    val episode = Regex("""(?i)S(\\d{1,2})E(\\d{1,2})""").find(name)
+    val year = Regex("""(?:19|20)\\d{2}""").find(name)?.value?.toIntOrNull()
+    val title = name.substringBefore(episode?.value ?: year?.toString() ?: "\\u0000")
+        .trim(' ', '-', '_', '.')
+        .ifBlank { name }
+    return DesktopDubSourceSearch.Request(
+        title = title,
+        year = year,
+        movie = episode == null,
+        season = episode?.groupValues?.getOrNull(1)?.toIntOrNull(),
+        episode = episode?.groupValues?.getOrNull(2)?.toIntOrNull(),
+    )
 }
