@@ -49,6 +49,12 @@ private const val TAG = "NuvioiOSPlayer"
 @Composable
 actual fun PlatformPlayerSurface(
     sourceUrl: String,
+    dubMetadataId: String?,
+    dubVideoId: String?,
+    dubMediaType: String?,
+    dubSeason: Int?,
+    dubEpisode: Int?,
+    dubYear: Int?,
     sourceAudioUrl: String?,
     sourceHeaders: Map<String, String>,
     sourceResponseHeaders: Map<String, String>,
