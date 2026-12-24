@@ -49,6 +49,12 @@ import kotlinx.coroutines.withContext
 @Composable
 actual fun PlatformPlayerSurface(
     sourceUrl: String,
+    dubMetadataId: String?,
+    dubVideoId: String?,
+    dubMediaType: String?,
+    dubSeason: Int?,
+    dubEpisode: Int?,
+    dubYear: Int?,
     sourceAudioUrl: String?,
     sourceHeaders: Map<String, String>,
     sourceResponseHeaders: Map<String, String>,
@@ -81,6 +87,12 @@ actual fun PlatformPlayerSurface(
     ) {
         NativePlayerSurface(
             sourceUrl = sourceUrl,
+            dubMetadataId = dubMetadataId,
+            dubVideoId = dubVideoId,
+            dubMediaType = dubMediaType,
+            dubSeason = dubSeason,
+            dubEpisode = dubEpisode,
+            dubYear = dubYear,
             sourceAudioUrl = sourceAudioUrl,
             sourceAvailable = sourceAvailable,
             sourceHeaders = sourceHeaders,
@@ -117,6 +129,12 @@ actual fun PlatformPlayerSurface(
 @Composable
 private fun NativePlayerSurface(
     sourceUrl: String,
+    dubMetadataId: String?,
+    dubVideoId: String?,
+    dubMediaType: String?,
+    dubSeason: Int?,
+    dubEpisode: Int?,
+    dubYear: Int?,
     sourceAudioUrl: String?,
     sourceAvailable: Boolean,
     sourceHeaders: Map<String, String>,
@@ -268,7 +286,7 @@ private fun NativePlayerSurface(
         // Keep the search off the UI thread and preserve any explicitly supplied audio source.
         val automaticDub = if (sourceAudioUrl.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
-                val identity = desktopDubIdentity(sourceUrl)
+                val identity = desktopDubIdentity(sourceUrl, dubMetadataId, dubVideoId, dubMediaType, dubSeason, dubEpisode, dubYear)
                 if (identity == null) null else runCatching { dubSourceSearch.find(identity) }.getOrNull()?.firstOrNull()
             }
         } else null
@@ -477,7 +495,7 @@ private class DesktopStubPlayerController : PlayerEngineController {
 
 
 /** Best-effort title extraction for filename-based desktop dub discovery. */
-private fun desktopDubIdentity(sourceUrl: String): DesktopDubSourceSearch.Request? {
+private fun desktopDubIdentity(sourceUrl: String, metadataId: String?, videoId: String?, mediaType: String?, season: Int?, episode: Int?, metadataYear: Int?): DesktopDubSourceSearch.Request? {
     val rawName = runCatching {
         java.net.URI(sourceUrl).path.substringAfterLast('/').takeIf { it.isNotBlank() }
             ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
@@ -489,17 +507,24 @@ private fun desktopDubIdentity(sourceUrl: String): DesktopDubSourceSearch.Reques
         .replace(Regex("""\s+"""), " ")
         .trim()
     if (name.length < 2) return null
-    val episode = Regex("""(?i)S(\d{1,2})E(\d{1,2})""").find(name)
-    val year = Regex("""(?:19|20)\d{2}""").find(name)?.value?.toIntOrNull()
-    val identityMarker = episode?.value ?: year?.toString()
+    val fileEpisode = Regex("""(?i)S(\d{1,2})E(\d{1,2})""").find(name)
+    val year = metadataYear ?: Regex("""(?:19|20)\d{2}""").find(name)?.value?.toIntOrNull()
+    val resolvedSeason = season ?: fileEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
+    val resolvedEpisode = episode ?: fileEpisode?.groupValues?.getOrNull(2)?.toIntOrNull()
+    val ids = listOfNotNull(metadataId, videoId)
+    val imdbId = ids.firstNotNullOfOrNull { Regex("""tt\d{7,10}""", RegexOption.IGNORE_CASE).find(it)?.value }
+    val tmdbId = ids.firstNotNullOfOrNull { Regex("""(?i)tmdb[:/_-](\d+)""").find(it)?.groupValues?.getOrNull(1) }
+    val identityMarker = fileEpisode?.value ?: year?.toString()
     val title = (identityMarker?.let { name.substringBefore(it) } ?: name)
         .trim(' ', '-', '_', '.')
         .ifBlank { name }
     return DesktopDubSourceSearch.Request(
+        imdbId = imdbId,
+        tmdbId = tmdbId,
         title = title,
         year = year,
-        movie = episode == null,
-        season = episode?.groupValues?.getOrNull(1)?.toIntOrNull(),
-        episode = episode?.groupValues?.getOrNull(2)?.toIntOrNull(),
+        movie = !mediaType.equals("series", ignoreCase = true) && resolvedEpisode == null,
+        season = resolvedSeason,
+        episode = resolvedEpisode,
     )
 }
