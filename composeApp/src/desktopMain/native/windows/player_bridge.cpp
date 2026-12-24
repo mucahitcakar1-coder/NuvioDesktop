@@ -1267,6 +1267,13 @@ public:
         mpvApi().setProperty(mpv, "aid", MPV_FORMAT_INT64, &id);
     }
 
+    void setAudioDelayMs(int delayMs) {
+        std::lock_guard<std::mutex> lock(mpvMutex);
+        if (!mpv) return;
+        double seconds = static_cast<double>(delayMs) / 1000.0;
+        mpvApi().setProperty(mpv, "audio-delay", MPV_FORMAT_DOUBLE, &seconds);
+    }
+
     void setAudioLanguages(const std::string &languages) {
         std::lock_guard<std::mutex> lock(mpvMutex);
         if (!mpv) return;
@@ -3116,6 +3123,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_selectAudioTrack(JNIEnv *, jobject, jlong handle, jint trackId) {
     auto player = playerFromHandle(handle);
     if (player) player->selectAudioTrackId(trackId);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setAudioDelayMs(JNIEnv *, jobject, jlong handle, jint delayMs) {
+    auto player = playerFromHandle(handle);
+    if (player) player->setAudioDelayMs(delayMs);
 }
 
 extern "C" JNIEXPORT void JNICALL
