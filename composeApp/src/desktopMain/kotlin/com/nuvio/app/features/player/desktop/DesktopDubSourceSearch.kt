@@ -42,7 +42,7 @@ internal class DesktopDubSourceSearch(
     private data class ConfigCache(val expiresAt: Long, val text: String)
     @Volatile private var configCache: ConfigCache? = null
     private val resultCache = ConcurrentHashMap<String, Pair<Long, List<Hit>>>()
-    private val workers = Executors.newFixedThreadPool(6)
+    private val workers = Executors.newFixedThreadPool(6) { task -> Thread(task, "nuvio-dub-search").apply { isDaemon = true } }
 
     fun find(request: Request): List<Hit> {
         val key = listOf(request.imdbId, request.tmdbId, request.title, request.year, request.movie, request.season, request.episode).joinToString("|")
