@@ -39,6 +39,7 @@ import com.nuvio.app.features.player.desktop.NativePlayerController
 import com.nuvio.app.features.player.desktop.NativePlayerHost
 import com.nuvio.app.features.player.desktop.desktopFullscreenChanges
 import com.nuvio.app.features.audiosync.createDesktopAudioSyncFallback
+import com.nuvio.app.features.audiosync.DesktopDubAudioSync
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.DesktopAutoSyncMpvPlatform
 import kotlinx.coroutines.Dispatchers
@@ -310,6 +311,37 @@ private fun NativePlayerSurface(
             latestOnInitialPositionHandled.value(key, initialPositionMs > 0L || initialProgressFraction != null)
         }
         onControllerReady(readyController)
+
+        // Once MPV knows the duration, compare several original/dub windows off the UI thread.
+        // A fit is applied as a position-dependent delay, so gradual drift is corrected as playback advances.
+        if (automaticDub != null && !effectiveAudioUrl.isNullOrBlank()) {
+            var durationMs = 0L
+            repeat(30) {
+                if (durationMs <= 0L) {
+                    delay(1_000L)
+                    durationMs = controller.snapshot().durationMs
+                }
+            }
+            if (durationMs > 0L) {
+                val syncFit = withContext(Dispatchers.IO) {
+                    runCatching {
+                        DesktopDubAudioSync.analyze(
+                            videoUrl = sourceUrl,
+                            videoHeaders = playbackHeaders,
+                            dubUrl = effectiveAudioUrl,
+                            dubHeaders = effectiveHeaders,
+                            durationMs = durationMs,
+                        )
+                    }.getOrNull()
+                }
+                if (syncFit != null) {
+                    while (true) {
+                        controller.setAudioDelayMs(-syncFit.lagAtMs(controller.snapshot().positionMs))
+                        delay(15_000L)
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(controller, sourceAvailable, playWhenReady) {
